@@ -54,3 +54,7 @@ Debug APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`，可直接安�
 - Retrofit / OkHttp / Moshi 网络层
 - WorkManager 后台任务
 - jsoup HTML 解析 + Apache POI Excel 导出
+
+## 跨仓库协作
+
+本仓库的协作职责、接口边界与集成状态见 [INTEGRATION.md](INTEGRATION.md)。跨仓库改动在独立集成分支和 PR 中进行；原始仓库历史保持不变。
