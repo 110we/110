@@ -5,6 +5,7 @@ import com.crawler.data.dao.ResultDao
 import com.crawler.data.dao.SettingsDao
 import com.crawler.data.dao.TaskDao
 import com.crawler.data.database.CrawlDatabase
+import com.crawler.data.entity.toEntity
 import com.crawler.data.history.HistoryDao
 import com.crawler.data.repository.*
 import com.crawler.data.security.CredentialsManager
@@ -77,9 +78,16 @@ object AppModule {
     @Singleton
     fun provideCrawlEngine(
         extractionEngine: ExtractionEngine,
-        networkClient: NetworkClient
+        networkClient: NetworkClient,
+        resultRepository: com.crawler.data.repository.ResultRepository
     ): CrawlEngine {
-        return CrawlEngineImpl(extractionEngine, networkClient)
+        // 引擎每处理完一个 URL 就落库，否则抓取结果会被直接丢弃。
+        val sink = object : com.crawler.domain.engine.ResultSink {
+            override suspend fun save(taskId: String, result: com.crawler.domain.model.ExtractedData) {
+                resultRepository.insert(result.toEntity(taskId))
+            }
+        }
+        return CrawlEngineImpl(extractionEngine, networkClient, sink)
     }
 
     @Provides

@@ -86,6 +86,12 @@ android {
         }
     }
 
+    testOptions {
+        unitTests.all {
+            it.useJUnitPlatform()
+        }
+    }
+
     namespace = "com.crawler"
 }
 

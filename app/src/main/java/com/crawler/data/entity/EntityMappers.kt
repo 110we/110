@@ -96,7 +96,10 @@ fun CrawlResultEntity.toDomain(): CrawlResult {
     val data = try {
         val root = kotlinx.serialization.json.Json.parseToJsonElement(extractedData)
         if (root is kotlinx.serialization.json.JsonObject) {
-            root.mapValues { (_, value) -> value.toString() }
+            root.mapValues { (_, value) ->
+                // 字符串取内容本身，否则会带上 JSON 的引号；其余类型保持 JSON 文本。
+                if (value is kotlinx.serialization.json.JsonPrimitive && value.isString) value.content else value.toString()
+            }
         } else {
             emptyMap<String, Any>()
         }
@@ -203,4 +206,28 @@ fun SyncConfig.toEntity(): SyncConfigEntity {
         payloadFormat = PayloadFormat.valueOf(payloadFormat.name),
         syncOnComplete = syncOnComplete
     )
+}
+/** 把引擎产出的一条结果转成可落库的实体；提取数据序列化为 JSON 对象文本。 */
+fun ExtractedData.toEntity(taskId: String): CrawlResultEntity {
+    return CrawlResultEntity(
+        taskId = taskId,
+        url = url,
+        extractedData = data.toJsonElement().toString(),
+        status = ResultStatus.valueOf(status.name),
+        errorMessage = errorMessage
+    )
+}
+
+internal fun Any?.toJsonElement(): kotlinx.serialization.json.JsonElement = when (this) {
+    null -> kotlinx.serialization.json.JsonNull
+    is kotlinx.serialization.json.JsonElement -> this
+    is Boolean -> kotlinx.serialization.json.JsonPrimitive(this)
+    is Number -> kotlinx.serialization.json.JsonPrimitive(this)
+    is String -> kotlinx.serialization.json.JsonPrimitive(this)
+    is Map<*, *> -> kotlinx.serialization.json.JsonObject(
+        entries.associate { (k, v) -> k.toString() to v.toJsonElement() }
+    )
+    is Iterable<*> -> kotlinx.serialization.json.JsonArray(map { it.toJsonElement() })
+    is Array<*> -> kotlinx.serialization.json.JsonArray(map { it.toJsonElement() })
+    else -> kotlinx.serialization.json.JsonPrimitive(toString())
 }
