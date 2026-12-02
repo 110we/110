@@ -1,38 +1,60 @@
 package com.crawler.domain.service
 
-import com.crawler.domain.model.*
+import com.crawler.data.entity.toJsonElement
+import com.crawler.domain.model.AuthType
+import com.crawler.domain.model.CrawlResult
+import com.crawler.domain.model.PayloadFormat
+import com.crawler.domain.model.SyncConfig
+import com.crawler.domain.model.SyncResult
+import com.crawler.domain.model.SyncService
 import com.crawler.network.NetworkClient
-import com.crawler.network.StandardFetchStrategy
-import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import retrofit2.Retrofit
-import retrofit2.converter.moshi.MoshiConverterFactory
-import retrofit2.http.Body
-import retrofit2.http.Header
-import retrofit2.http.Headers
-import retrofit2.http.POST
-import java.net.HttpURLConnection
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.FormBody
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.nio.charset.StandardCharsets
+import java.util.Base64
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
-interface SyncApi {
-    @POST
-    suspend fun syncData(
-        @Header("Authorization") authHeader: String,
-        @Header("Content-Type") contentType: String,
-        @Body payload: Any
-    ): retrofit2.Response<Any>
-}
-
 @Singleton
-class SyncServiceImpl @Inject constructor(
-    private val networkClient: NetworkClient
+class SyncServiceImpl constructor(
+    @Suppress("UNUSED_PARAMETER") private val networkClient: NetworkClient?,
+    private val httpClient: OkHttpClient = defaultOkHttpClient(),
+    private val delayProvider: suspend (Long) -> Unit = { ms -> delay(ms) },
+    private val maxRetries: Int = DEFAULT_MAX_RETRIES
 ) : SyncService {
+
+    @Inject
+    constructor(networkClient: NetworkClient) : this(
+        networkClient = networkClient,
+        httpClient = defaultOkHttpClient(),
+        delayProvider = { ms -> delay(ms) },
+        maxRetries = DEFAULT_MAX_RETRIES
+    )
+
+    private val json = Json { encodeDefaults = true }
 
     override suspend fun sync(results: List<CrawlResult>, config: SyncConfig): SyncResult {
         if (!config.enabled || config.endpoint.isBlank()) {
             return SyncResult(false, 0, "Sync not configured")
+        }
+        val parsedUrl = config.endpoint.trim().toHttpUrlOrNull()
+            ?: return SyncResult(false, 0, "Invalid sync endpoint URL: ${config.endpoint}")
+
+        if (results.isEmpty()) {
+            return SyncResult(true, 0, null)
         }
 
         var syncedCount = 0
@@ -40,25 +62,28 @@ class SyncServiceImpl @Inject constructor(
 
         for (result in results) {
             var attempt = 0
-            val maxRetries = 5
             var success = false
 
             while (attempt < maxRetries && !success) {
                 attempt++
-                val syncResult = try {
-                    sendToServer(result, config)
+                val outcome = try {
+                    sendToServer(parsedUrl.toString(), result, config)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    lastError = e.message
-                    false
+                    Result.failure(e)
                 }
 
-                if (syncResult) {
+                if (outcome.isSuccess) {
                     syncedCount++
                     success = true
                 } else {
-                    // Exponential backoff: 2s, 4s, 8s, 16s, 32s
-                    val backoff = (2.0 * Math.pow(2.0, (attempt - 1).toDouble())).toLong()
-                    delay(backoff * 1000)
+                    lastError = outcome.exceptionOrNull()?.message ?: "Sync failed"
+                    if (attempt < maxRetries) {
+                        // Exponential backoff: 2s, 4s, 8s, 16s
+                        val backoffMs = (2000L) shl (attempt - 1).coerceAtMost(4)
+                        delayProvider(backoffMs)
+                    }
                 }
             }
 
@@ -67,52 +92,91 @@ class SyncServiceImpl @Inject constructor(
             }
         }
 
-        return SyncResult(syncedCount == results.size, syncedCount, lastError)
+        return SyncResult(syncedCount == results.size, syncedCount, if (syncedCount == results.size) null else lastError)
     }
 
-    private suspend fun sendToServer(result: CrawlResult, config: SyncConfig): Boolean {
+    private suspend fun sendToServer(
+        endpoint: String,
+        result: CrawlResult,
+        config: SyncConfig
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         val authHeader = buildAuthHeader(config)
-        val payload = buildPayload(result, config)
+        val requestBody = when (config.payloadFormat) {
+            PayloadFormat.JSON -> {
+                val payloadJson = json.encodeToString(buildJsonPayload(result))
+                payloadJson.toRequestBody(JSON_MEDIA_TYPE)
+            }
+            PayloadFormat.FORM -> {
+                val dataJson = json.encodeToString(result.data.toJsonElement())
+                FormBody.Builder()
+                    .add("task_id", result.taskId)
+                    .add("url", result.url)
+                    .add("data", dataJson)
+                    .add("status", result.status.name)
+                    .add("crawled_at", result.crawledAt.toString())
+                    .add("error_message", result.errorMessage ?: "")
+                    .build()
+            }
+        }
 
-        val retrofit = Retrofit.Builder()
-            .baseUrl(config.endpoint)
-            .addConverterFactory(MoshiConverterFactory.create())
-            .client(networkClient.getStandardStrategy() as? okhttp3.OkHttpClient ?: buildOkHttpClient())
-            .build()
+        val requestBuilder = Request.Builder()
+            .url(endpoint)
+            .post(requestBody)
 
-        val api = retrofit.create(SyncApi::class.java)
-        val response = api.syncData(authHeader, "application/json", payload)
+        if (authHeader.isNotBlank()) {
+            requestBuilder.header("Authorization", authHeader)
+        }
 
-        return response.isSuccessful
+        httpClient.newCall(requestBuilder.build()).execute().use { response ->
+            if (response.isSuccessful) {
+                Result.success(Unit)
+            } else {
+                Result.failure(IllegalStateException("HTTP ${response.code}: ${response.message}"))
+            }
+        }
     }
 
-    private fun buildAuthHeader(config: SyncConfig): String {
+    internal fun buildAuthHeader(config: SyncConfig): String {
         return when (config.authType) {
-            AuthType.BEARER -> "Bearer ${config.credentials.password}"
-            AuthType.API_KEY -> "ApiKey ${config.credentials.password}"
+            AuthType.BEARER -> {
+                val token = config.credentials.password
+                if (token.isBlank()) "" else "Bearer $token"
+            }
+            AuthType.API_KEY -> {
+                val key = config.credentials.password
+                if (key.isBlank()) "" else "ApiKey $key"
+            }
             AuthType.BASIC -> {
                 val credentials = "${config.credentials.username}:${config.credentials.password}"
-                val encoded = android.util.Base64.encodeToString(credentials.toByteArray(), android.util.Base64.NO_WRAP)
+                val encoded = Base64.getEncoder().encodeToString(credentials.toByteArray(StandardCharsets.UTF_8))
                 "Basic $encoded"
             }
         }
     }
 
-    private fun buildPayload(result: CrawlResult, config: SyncConfig): Map<String, Any> {
-        return mapOf(
-            "task_id" to result.taskId,
-            "url" to result.url,
-            "data" to result.data,
-            "status" to result.status.name,
-            "crawled_at" to result.crawledAt.toString(),
-            "error_message" to (result.errorMessage ?: "")
+    internal fun buildJsonPayload(result: CrawlResult): JsonObject {
+        return JsonObject(
+            mapOf(
+                "task_id" to JsonPrimitive(result.taskId),
+                "url" to JsonPrimitive(result.url),
+                "data" to result.data.toJsonElement(),
+                "status" to JsonPrimitive(result.status.name),
+                "crawled_at" to JsonPrimitive(result.crawledAt.toString()),
+                "error_message" to JsonPrimitive(result.errorMessage ?: "")
+            )
         )
     }
 
-    private fun buildOkHttpClient(): okhttp3.OkHttpClient {
-        return okhttp3.OkHttpClient.Builder()
-            .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
-            .build()
+    companion object {
+        private const val DEFAULT_MAX_RETRIES = 5
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        private fun defaultOkHttpClient(): OkHttpClient {
+            return OkHttpClient.Builder()
+                .connectTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .build()
+        }
     }
 }

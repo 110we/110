@@ -29,7 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.crawler.data.history.CrawlHistoryEntity
 import com.crawler.presentation.viewmodel.HistoryViewModel
 import androidx.compose.material.icons.Icons
@@ -47,7 +47,7 @@ fun HistoryScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val historyViewModel: HistoryViewModel = viewModel()
+    val historyViewModel: HistoryViewModel = hiltViewModel()
     val histories by historyViewModel.histories.collectAsState()
     val isLoading by historyViewModel.isLoading.collectAsState()
 

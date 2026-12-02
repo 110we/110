@@ -51,7 +51,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.crawler.presentation.viewmodel.PermissionViewModel
 import com.crawler.R
 import androidx.compose.material.icons.Icons
@@ -83,7 +83,7 @@ fun PermissionStatusScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val permissionViewModel: PermissionViewModel = viewModel()
+    val permissionViewModel: PermissionViewModel = hiltViewModel()
 
     val permissionsState by permissionViewModel.permissionsState.collectAsState()
     val isChecking by permissionViewModel.isChecking.collectAsState()

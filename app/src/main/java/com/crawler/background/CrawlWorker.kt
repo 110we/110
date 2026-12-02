@@ -89,6 +89,14 @@ class CrawlWorker @AssistedInject constructor(
             errors = summary.totalErrors
         )
 
+        // 爬取完成且开启了自动同步时，触发后台同步任务
+        if (summary.status == CrawlStatus.COMPLETED &&
+            task.syncConfig?.enabled == true &&
+            task.syncConfig.syncOnComplete
+        ) {
+            SyncWorker.enqueue(applicationContext, task.id)
+        }
+
         // 如果是 cron 任务且仍启用，按表达式自动调度下一次执行
         if (cronExpression.isNotBlank()) {
             rescheduleCron(task)

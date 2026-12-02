@@ -45,7 +45,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.foundation.clickable
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.crawler.domain.model.BodyType
 import com.crawler.domain.model.CrawlTask
 import com.crawler.domain.model.EncryptedCredentials
@@ -78,8 +79,10 @@ fun TaskEditorScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val taskViewModel: TaskViewModel = viewModel()
-    val settingsViewModel = androidx.lifecycle.viewmodel.compose.viewModel<com.crawler.presentation.viewmodel.SettingsViewModel>()
+    val activity = context as androidx.activity.ComponentActivity
+    val taskViewModel: TaskViewModel = hiltViewModel(activity)
+    val settingsViewModel: com.crawler.presentation.viewmodel.SettingsViewModel = hiltViewModel(activity)
+    val tasks by taskViewModel.tasks.collectAsState()
 
     var name by remember { mutableStateOf("") }
     var baseUrls by remember { mutableStateOf("") }
@@ -122,9 +125,9 @@ fun TaskEditorScreen(
     val error by taskViewModel.error.collectAsState()
 
     // 加载现有任务
-    androidx.compose.runtime.LaunchedEffect(taskId) {
+    androidx.compose.runtime.LaunchedEffect(taskId, tasks) {
         if (isEditing) {
-            taskViewModel.tasks.value.firstOrNull { it.id == taskId }?.let { task ->
+            tasks.firstOrNull { it.id == taskId }?.let { task ->
                 name = task.name
                 baseUrls = task.baseUrls.joinToString("\n")
                 includePatterns = task.urlPatterns.includePatterns.joinToString("\n")
@@ -653,22 +656,21 @@ fun DropdownMenuButton(
     onSelect: (String) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val selectedText = text
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
+    Box(modifier = Modifier.fillMaxWidth()) {
         OutlinedTextField(
-            value = selectedText,
-            onValueChange = { /* 不直接编辑 */ },
-            label = { Text(text) },
+            value = text,
+            onValueChange = { /* 只读下拉选择 */ },
+            readOnly = true,
+            trailingIcon = {
+                IconButton(onClick = { expanded = !expanded }) {
+                    Icon(Icons.Default.ArrowDropDown, contentDescription = "展开")
+                }
+            },
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                .fillMaxWidth()
+                .clickable { expanded = true }
         )
-        Icon(Icons.Default.ArrowDropDown, contentDescription = "展开")
 
         DropdownMenu(
             expanded = expanded,

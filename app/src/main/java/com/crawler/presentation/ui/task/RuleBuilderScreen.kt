@@ -49,7 +49,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.crawler.domain.model.ExtractionRule
 import com.crawler.domain.model.MultipleStrategy
 import com.crawler.domain.model.PostProcessor
@@ -79,14 +79,16 @@ fun RuleBuilderScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val taskViewModel: TaskViewModel = viewModel()
+    val taskViewModel: TaskViewModel = hiltViewModel(context as androidx.activity.ComponentActivity)
 
-    val task = taskViewModel.tasks.value.firstOrNull { it.id == taskId }
+    val tasks by taskViewModel.tasks.collectAsState()
+    val task = tasks.firstOrNull { it.id == taskId }
     val rules = remember { mutableStateListOf<ExtractionRule>() }
 
     // 从任务加载现有规则
-    androidx.compose.runtime.LaunchedEffect(task) {
-        task?.extractionRules?.forEach { rules.add(it) }
+    androidx.compose.runtime.LaunchedEffect(task?.id) {
+        rules.clear()
+        task?.extractionRules?.let { rules.addAll(it) }
     }
 
     var ruleName by remember { mutableStateOf("") }

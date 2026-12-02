@@ -187,6 +187,13 @@ class CrawlForegroundService : LifecycleService() {
                 val finalMessage = "爬取完成: ${summary.totalPages} 页面, ${summary.totalItems} 条目, ${summary.totalErrors} 错误"
                 showProgressNotification(finalMessage, summary.totalPages, summary.totalItems, summary.totalErrors, 0, summary.status)
 
+                if (summary.status == CrawlStatus.COMPLETED &&
+                    task.syncConfig?.enabled == true &&
+                    task.syncConfig.syncOnComplete
+                ) {
+                    SyncWorker.enqueue(applicationContext, task.id)
+                }
+
                 if (summary.status == CrawlStatus.FAILED) {
                     sendLocalBroadcast(
                         Intent(ACTION_ERROR)

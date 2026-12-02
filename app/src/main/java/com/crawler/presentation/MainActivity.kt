@@ -1,65 +1,72 @@
 package com.crawler.presentation
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.BottomNavigation
 import androidx.compose.material.BottomNavigationItem
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.navigation.NavController
-import androidx.navigation.NavDestination
-import androidx.navigation.NavGraph
+import androidx.core.content.IntentCompat
+import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import androidx.lifecycle.lifecycleScope
+import com.crawler.background.CrawlForegroundService
+import com.crawler.domain.model.CrawlProgress
 import com.crawler.presentation.ui.navigation.NavigationGraph
 import com.crawler.presentation.ui.navigation.buildGraph
 import com.crawler.presentation.ui.theme.CrawlerTheme
 import com.crawler.presentation.viewmodel.CrawlViewModel
-import com.crawler.presentation.viewmodel.PermissionViewModel
-import com.crawler.presentation.viewmodel.SettingsViewModel
 import com.crawler.presentation.viewmodel.TaskViewModel
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.launch
+import dagger.hilt.android.AndroidEntryPoint
 
+@AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
     private val taskViewModel: TaskViewModel by viewModels()
     private val crawlViewModel: CrawlViewModel by viewModels()
-    private val settingsViewModel: SettingsViewModel by viewModels()
-    private val permissionViewModel: PermissionViewModel by viewModels()
 
-    private val crawlBroadcastReceiver = object : android.content.BroadcastReceiver() {
-        override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
+    private val crawlBroadcastReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
-                com.crawler.background.CrawlForegroundService.ACTION_PROGRESS -> {
-                    val progress = androidx.core.content.IntentCompat.getParcelableExtra(
+                CrawlForegroundService.ACTION_PROGRESS -> {
+                    val progress = IntentCompat.getParcelableExtra(
                         intent,
-                        com.crawler.background.CrawlForegroundService.EXTRA_PROGRESS,
-                        com.crawler.domain.model.CrawlProgress::class.java
+                        CrawlForegroundService.EXTRA_PROGRESS,
+                        CrawlProgress::class.java
                     )
                     progress?.let { crawlViewModel.updateProgress(it) }
                 }
-                com.crawler.background.CrawlForegroundService.ACTION_COMPLETED -> {
-                    val summary = intent.getStringExtra(com.crawler.background.CrawlForegroundService.EXTRA_SUMMARY) ?: ""
+                CrawlForegroundService.ACTION_COMPLETED -> {
+                    val summary = intent.getStringExtra(CrawlForegroundService.EXTRA_SUMMARY) ?: ""
                     crawlViewModel.onCrawlCompleted(summary)
                     taskViewModel.loadTasks()
                 }
-                com.crawler.background.CrawlForegroundService.ACTION_ERROR -> {
-                    val error = intent.getStringExtra(com.crawler.background.CrawlForegroundService.EXTRA_ERROR) ?: "爬取失败"
+                CrawlForegroundService.ACTION_ERROR -> {
+                    val error = intent.getStringExtra(CrawlForegroundService.EXTRA_ERROR) ?: "爬取失败"
                     crawlViewModel.onCrawlError(error)
                     taskViewModel.loadTasks()
                 }
-                com.crawler.background.CrawlForegroundService.ACTION_STOPPED -> {
+                CrawlForegroundService.ACTION_STOPPED -> {
                     crawlViewModel.onCrawlStopped()
                     taskViewModel.loadTasks()
                 }
@@ -70,76 +77,93 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // 在 onCreate 注册并在 onDestroy 反注册，避免在 Compose 重组期间重复注册导致泄漏
-        val filter = android.content.IntentFilter().apply {
-            addAction(com.crawler.background.CrawlForegroundService.ACTION_PROGRESS)
-            addAction(com.crawler.background.CrawlForegroundService.ACTION_COMPLETED)
-            addAction(com.crawler.background.CrawlForegroundService.ACTION_ERROR)
-            addAction(com.crawler.background.CrawlForegroundService.ACTION_STOPPED)
+        val filter = IntentFilter().apply {
+            addAction(CrawlForegroundService.ACTION_PROGRESS)
+            addAction(CrawlForegroundService.ACTION_COMPLETED)
+            addAction(CrawlForegroundService.ACTION_ERROR)
+            addAction(CrawlForegroundService.ACTION_STOPPED)
         }
-        androidx.localbroadcastmanager.content.LocalBroadcastManager.getInstance(this)
+        LocalBroadcastManager.getInstance(this)
             .registerReceiver(crawlBroadcastReceiver, filter)
 
         enableEdgeToEdge()
         setContent {
             CrawlerTheme {
                 val navController = rememberNavController()
+                val navBackStackEntry by navController.currentBackStackEntryAsState()
+                val currentRoute = navBackStackEntry?.destination?.route
 
-                NavHost(navController, startDestination = NavigationGraph.ROOT) {
-                    buildGraph(
-                        navController = navController,
-                        onTaskClick = { taskId ->
-                            navController.navigate(NavigationGraph.RESULTS + "/$taskId")
-                        },
-                        onNewTask = {
-                            navController.navigate(NavigationGraph.TASK_EDITOR + "/new")
-                        },
-                        onEditTask = { taskId ->
-                            navController.navigate(NavigationGraph.TASK_EDITOR + "/$taskId")
-                        },
-                        onRuleBuilder = { taskId ->
-                            navController.navigate(NavigationGraph.RULE_BUILDER + "/$taskId")
-                        },
-                        onResults = { taskId ->
-                            navController.navigate(NavigationGraph.RESULTS + "/$taskId")
-                        },
-                        onSettings = {
-                            navController.navigate(NavigationGraph.SETTINGS)
-                        },
-                        onPermissions = {
-                            navController.navigate(NavigationGraph.PERMISSIONS)
-                        },
-                        onAdbStatus = {
-                            navController.navigate(NavigationGraph.ADB_STATUS)
-                        },
-                        onHistory = {
-                            navController.navigate(NavigationGraph.HISTORY)
-                        }
-                    )
-                }
+                val topLevelItems: List<Triple<String, String, ImageVector>> = listOf(
+                    Triple(NavigationGraph.ROOT, "任务", Icons.Filled.Home),
+                    Triple(NavigationGraph.RESULTS, "结果", Icons.Filled.DateRange),
+                    Triple(NavigationGraph.SETTINGS, "设置", Icons.Filled.Settings)
+                )
 
-                // 底部导航栏
-                val navBackStackEntry = navController.getBackStackEntry(NavigationGraph.ROOT)
-                val currentRoute = navBackStackEntry.destination.route
-
-                BottomNavigation {
-                    val items: List<Triple<String, String, ImageVector>> = listOf(
-                        Triple(NavigationGraph.ROOT, "任务", Icons.Filled.Home),
-                        Triple(NavigationGraph.RESULTS, "结果", Icons.Filled.DateRange),
-                        Triple(NavigationGraph.SETTINGS, "设置", Icons.Filled.Settings)
-                    )
-                    items.forEach { (route, label, icon) ->
-                        val selected = currentRoute?.startsWith(route) == true
-                        BottomNavigationItem(
-                            icon = { Icon(icon, contentDescription = label) },
-                            label = { Text(label) },
-                            selected = selected,
-                            onClick = {
-                                if (!selected) {
-                                    navController.navigate(route) {
-                                        popUpTo(navController.graph.id) { saveState = true }
-                                        launchSingleTop = true
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    bottomBar = {
+                        BottomNavigation(
+                            backgroundColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.primary
+                        ) {
+                            topLevelItems.forEach { (route, label, icon) ->
+                                val selected = currentRoute == route ||
+                                    (route == NavigationGraph.RESULTS && currentRoute?.startsWith(NavigationGraph.RESULTS) == true)
+                                BottomNavigationItem(
+                                    icon = { Icon(icon, contentDescription = label) },
+                                    label = { Text(label) },
+                                    selected = selected,
+                                    onClick = {
+                                        if (!selected) {
+                                            navController.navigate(route) {
+                                                popUpTo(navController.graph.startDestinationId) {
+                                                    saveState = true
+                                                }
+                                                launchSingleTop = true
+                                                restoreState = true
+                                            }
+                                        }
                                     }
-                                }
+                                )
+                            }
+                        }
+                    }
+                ) { innerPadding ->
+                    NavHost(
+                        navController = navController,
+                        startDestination = NavigationGraph.ROOT,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                    ) {
+                        buildGraph(
+                            navController = navController,
+                            onTaskClick = { taskId ->
+                                navController.navigate("${NavigationGraph.RESULTS}/$taskId")
+                            },
+                            onNewTask = {
+                                navController.navigate("${NavigationGraph.TASK_EDITOR}/new")
+                            },
+                            onEditTask = { taskId ->
+                                navController.navigate("${NavigationGraph.TASK_EDITOR}/$taskId")
+                            },
+                            onRuleBuilder = { taskId ->
+                                navController.navigate("${NavigationGraph.RULE_BUILDER}/$taskId")
+                            },
+                            onResults = { taskId ->
+                                navController.navigate("${NavigationGraph.RESULTS}/$taskId")
+                            },
+                            onSettings = {
+                                navController.navigate(NavigationGraph.SETTINGS)
+                            },
+                            onPermissions = {
+                                navController.navigate(NavigationGraph.PERMISSIONS)
+                            },
+                            onAdbStatus = {
+                                navController.navigate(NavigationGraph.ADB_STATUS)
+                            },
+                            onHistory = {
+                                navController.navigate(NavigationGraph.HISTORY)
                             }
                         )
                     }
@@ -149,16 +173,16 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        androidx.localbroadcastmanager.content.LocalBroadcastManager.getInstance(this)
+        LocalBroadcastManager.getInstance(this)
             .unregisterReceiver(crawlBroadcastReceiver)
         super.onDestroy()
     }
 
     private fun enableEdgeToEdge() {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false)
-            window.statusBarColor = android.graphics.Color.TRANSPARENT
-            window.navigationBarColor = android.graphics.Color.TRANSPARENT
+            window.statusBarColor = Color.TRANSPARENT
+            window.navigationBarColor = Color.TRANSPARENT
         }
     }
 }

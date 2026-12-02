@@ -4,20 +4,24 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.crawler.data.entity.toDomain
 import com.crawler.data.entity.toEntity
+import com.crawler.data.repository.ResultRepository
 import com.crawler.data.repository.TaskRepository
 import com.crawler.domain.model.CrawlTask
+import com.crawler.domain.model.Scheduler
 import com.crawler.domain.service.TaskBackupService
+import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
-import dagger.hilt.android.lifecycle.HiltViewModel
 
 @HiltViewModel
 class TaskViewModel @Inject constructor(
     private val taskRepository: TaskRepository,
-    private val taskBackupService: TaskBackupService
+    private val resultRepository: ResultRepository,
+    private val taskBackupService: TaskBackupService,
+    private val scheduler: Scheduler
 ) : ViewModel() {
 
     private val _tasks = MutableStateFlow<List<CrawlTask>>(emptyList())
@@ -59,6 +63,7 @@ class TaskViewModel @Inject constructor(
         return try {
             val entity = task.toEntity()
             taskRepository.create(entity)
+            syncTaskSchedule(task)
             loadTasks()
             Result.success(Unit)
         } catch (e: Exception) {
@@ -72,6 +77,7 @@ class TaskViewModel @Inject constructor(
         return try {
             val entity = task.toEntity()
             taskRepository.update(entity)
+            syncTaskSchedule(task)
             loadTasks()
             Result.success(Unit)
         } catch (e: Exception) {
@@ -80,9 +86,13 @@ class TaskViewModel @Inject constructor(
         }
     }
 
-    suspend fun deleteTask(taskId: String, deleteResults: Boolean = false): Result<Unit> {
+    suspend fun deleteTask(taskId: String, deleteResults: Boolean = true): Result<Unit> {
         _error.value = null
         return try {
+            scheduler.cancel(taskId)
+            if (deleteResults) {
+                resultRepository.deleteByTaskId(taskId)
+            }
             taskRepository.delete(taskId, deleteResults)
             loadTasks()
             Result.success(Unit)
@@ -117,5 +127,13 @@ class TaskViewModel @Inject constructor(
 
     fun clearError() {
         _error.value = null
+    }
+
+    private suspend fun syncTaskSchedule(task: CrawlTask) {
+        if (task.scheduleConfig?.enabled == true) {
+            scheduler.schedule(task)
+        } else {
+            scheduler.cancel(task.id)
+        }
     }
 }

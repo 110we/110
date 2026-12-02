@@ -78,10 +78,13 @@ interface ResultDao {
     @Query("SELECT COUNT(*) FROM crawl_results WHERE taskId = :taskId AND status = :status")
     suspend fun getCountByTaskIdAndStatus(taskId: String, status: ResultStatus): Int
 
-    @Query("SELECT SUM(LENGTH(extractedData)) FROM crawl_results WHERE taskId = :taskId")
+    @Query("SELECT * FROM crawl_results WHERE taskId = :taskId AND syncedAt IS NULL ORDER BY crawledAt ASC LIMIT :limit")
+    suspend fun getUnsyncedByTaskId(taskId: String, limit: Int): List<CrawlResultEntity>
+
+    @Query("SELECT COALESCE(SUM(LENGTH(extractedData)), 0) FROM crawl_results WHERE taskId = :taskId")
     suspend fun getTotalDataSizeByTaskId(taskId: String): Long
 
-@Query("SELECT SUM(LENGTH(extractedData)) FROM crawl_results")
+    @Query("SELECT COALESCE(SUM(LENGTH(extractedData)), 0) FROM crawl_results")
     suspend fun getTotalDataSize(): Long
 
     @Query("SELECT * FROM crawl_results")

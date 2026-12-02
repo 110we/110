@@ -2,62 +2,61 @@ package com.crawler.presentation.ui.task
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Text
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.crawler.presentation.viewmodel.TaskViewModel
-import com.crawler.R
-import com.crawler.domain.model.CrawlStatus
-import com.crawler.presentation.ui.theme.CrawlerTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.TableChart
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
-import androidx.compose.foundation.Image
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.platform.LocalContext
+import androidx.hilt.navigation.compose.hiltViewModel
+import com.crawler.domain.model.CrawlStatus
+import com.crawler.domain.model.CrawlTask
+import com.crawler.presentation.viewmodel.CrawlViewModel
+import com.crawler.presentation.viewmodel.TaskViewModel
 import kotlinx.coroutines.launch
 
 @Composable
@@ -69,59 +68,144 @@ fun TaskListScreen(
     onResults: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val taskViewModel: TaskViewModel = viewModel()
+    val activity = LocalContext.current as ComponentActivity
+    val taskViewModel: TaskViewModel = hiltViewModel(activity)
+    val crawlViewModel: CrawlViewModel = hiltViewModel(activity)
     val tasks by taskViewModel.tasks.collectAsState()
     val isLoading by taskViewModel.isLoading.collectAsState()
     val error by taskViewModel.error.collectAsState()
+    val crawlState by crawlViewModel.crawlState.collectAsState()
+    val crawlProgress by crawlViewModel.progress.collectAsState()
+    val currentTaskId by crawlViewModel.currentTaskId.collectAsState()
     val scope = rememberCoroutineScope()
 
-    Column(
+    Scaffold(
         modifier = modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        if (isLoading) {
-            androidx.compose.material3.CircularProgressIndicator(
-                modifier = Modifier.align(Alignment.CenterHorizontally).padding(16.dp)
-            )
-        } else if (tasks.isEmpty()) {
-            androidx.compose.foundation.layout.Box(
-                modifier = Modifier.fillMaxSize()
-            ) {
-                Text(
-                    text = "暂无任务，点击右下角创建",
-                    fontSize = 16.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                    textAlign = TextAlign.Center
-                )
+        floatingActionButton = {
+            FloatingActionButton(onClick = onNewTask) {
+                Icon(Icons.Default.Add, contentDescription = "新建任务")
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(tasks) { task ->
-                    TaskItemCard(
-                        task = task,
-                        onClick = { onTaskClick(task.id) },
-                        onEdit = { onEditTask(task.id) },
-                        onRules = { onRuleBuilder(task.id) },
-                        onResults = { onResults(task.id) },
-                        onDelete = {
-                            scope.launch {
-                                taskViewModel.deleteTask(task.id)
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            // 实时爬取进度条
+            if (crawlState == CrawlStatus.RUNNING) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "正在爬取: ${crawlProgress?.pagesCrawled ?: 0} 页 | ${crawlProgress?.itemsExtracted ?: 0} 条",
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = { crawlViewModel.stopCrawl() }) {
+                                Icon(
+                                    Icons.Default.Stop,
+                                    contentDescription = "停止爬取",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
                             }
                         }
+                        crawlProgress?.currentUrl?.let { url ->
+                            Text(
+                                text = url,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+
+            error?.let { err ->
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer
+                    )
+                ) {
+                    Text(
+                        text = err,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(12.dp),
+                        fontSize = 13.sp
                     )
                 }
             }
-        }
 
-        // 悬浮按钮
-        FloatingActionButton(
-            onClick = onNewTask,
-            modifier = Modifier.align(Alignment.End).padding(16.dp)
-        ) {
-            Icon(Icons.Default.Add, contentDescription = "新建任务")
+            if (isLoading) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator()
+                }
+            } else if (tasks.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "暂无任务，点击右下角创建",
+                        fontSize = 16.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                        textAlign = TextAlign.Center
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(tasks, key = { it.id }) { task ->
+                        val isRunningThisTask = crawlState == CrawlStatus.RUNNING && currentTaskId == task.id
+                        TaskItemCard(
+                            task = task,
+                            isRunning = isRunningThisTask,
+                            onClick = { onTaskClick(task.id) },
+                            onStartOrStop = {
+                                if (isRunningThisTask) {
+                                    crawlViewModel.stopCrawl()
+                                } else {
+                                    crawlViewModel.startCrawl(task.id)
+                                }
+                            },
+                            onEdit = { onEditTask(task.id) },
+                            onRules = { onRuleBuilder(task.id) },
+                            onResults = { onResults(task.id) },
+                            onDelete = {
+                                scope.launch {
+                                    taskViewModel.deleteTask(task.id)
+                                }
+                            }
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -129,39 +213,37 @@ fun TaskListScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TaskItemCard(
-    task: com.crawler.domain.model.CrawlTask,
+    task: CrawlTask,
+    isRunning: Boolean = false,
     onClick: () -> Unit,
+    onStartOrStop: () -> Unit = {},
     onEdit: () -> Unit,
     onRules: () -> Unit,
     onResults: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val statusColor = when (task.scheduleConfig?.enabled == true) {
-        true -> MaterialTheme.colorScheme.primary
-        false -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+    val statusColor = when {
+        isRunning -> MaterialTheme.colorScheme.tertiary
+        task.scheduleConfig?.enabled == true -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
     }
 
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 8.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surface),
         onClick = onClick,
-        elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
-        androidx.compose.foundation.layout.Column(
-            modifier = Modifier.padding(16.dp)
-        ) {
-            // 标题行
+        Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                androidx.compose.foundation.layout.Column(
-                    modifier = Modifier.weight(1f)
-                ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = task.name,
                         fontSize = 18.sp,
@@ -169,7 +251,7 @@ fun TaskItemCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = "URLs: ${task.baseUrls.size} | 规则: ${task.extractionRules.size}",
                         fontSize = 12.sp,
@@ -177,15 +259,18 @@ fun TaskItemCard(
                     )
                 }
                 FilterChip(
-                    selected = false,
-                    onClick = { /* 状态芯片不可点击 */ },
-                    modifier = Modifier.align(Alignment.CenterVertically),
+                    selected = isRunning,
+                    onClick = onStartOrStop,
                     colors = FilterChipDefaults.filterChipColors(
                         containerColor = statusColor.copy(alpha = 0.15f)
                     ),
                     label = {
                         Text(
-                            text = if (task.scheduleConfig?.enabled == true) "定时" else "手动",
+                            text = when {
+                                isRunning -> "运行中"
+                                task.scheduleConfig?.enabled == true -> "定时"
+                                else -> "手动"
+                            },
                             fontSize = 12.sp,
                             color = statusColor
                         )
@@ -193,53 +278,42 @@ fun TaskItemCard(
                 )
             }
 
-            androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            // 操作按钮行
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Button(
-                    onClick = onEdit,
+                    onClick = onStartOrStop,
                     modifier = Modifier.weight(1f),
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isRunning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                     )
                 ) {
-                    Icon(Icons.Default.Edit, contentDescription = "编辑", modifier = Modifier.size(20.dp))
-                    androidx.compose.foundation.layout.Spacer(modifier = Modifier.width(4.dp))
-                    Text("编辑", fontSize = 14.sp)
-                }
-
-                Button(
-                    onClick = onRules,
-                    modifier = Modifier.weight(1f),
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer
+                    Icon(
+                        imageVector = if (isRunning) Icons.Default.Stop else Icons.Default.PlayArrow,
+                        contentDescription = if (isRunning) "停止" else "运行",
+                        modifier = Modifier.size(18.dp)
                     )
-                ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = "规则", modifier = Modifier.size(20.dp))
-                    androidx.compose.foundation.layout.Spacer(modifier = Modifier.width(4.dp))
-                    Text("规则", fontSize = 14.sp)
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Text(if (isRunning) "停止" else "运行", fontSize = 12.sp)
                 }
 
-                Button(
-                    onClick = onResults,
-                    modifier = Modifier.weight(1f),
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer
-                    )
-                ) {
-                    Icon(Icons.Default.TableChart, contentDescription = "结果", modifier = Modifier.size(20.dp))
-                    androidx.compose.foundation.layout.Spacer(modifier = Modifier.width(4.dp))
-                    Text("结果", fontSize = 14.sp)
+                IconButton(onClick = onEdit, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Default.Edit, contentDescription = "编辑")
                 }
 
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.size(40.dp)
-                ) {
+                IconButton(onClick = onRules, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Default.Build, contentDescription = "规则")
+                }
+
+                IconButton(onClick = onResults, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Default.TableChart, contentDescription = "结果")
+                }
+
+                IconButton(onClick = onDelete, modifier = Modifier.size(40.dp)) {
                     Icon(Icons.Default.Delete, contentDescription = "删除", tint = MaterialTheme.colorScheme.error)
                 }
             }

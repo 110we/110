@@ -5,11 +5,31 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 import androidx.room.TypeConverters
 import com.crawler.data.converter.Converters
-import kotlinx.datetime.Instant
-import kotlinx.datetime.LocalTime
 import kotlinx.datetime.DayOfWeek
-import java.util.*
+import kotlinx.datetime.LocalTime
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import java.util.UUID
 
+object DayOfWeekSerializer : KSerializer<DayOfWeek> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("DayOfWeek", PrimitiveKind.STRING)
+
+    override fun serialize(encoder: Encoder, value: DayOfWeek) {
+        encoder.encodeString(value.name)
+    }
+
+    override fun deserialize(decoder: Decoder): DayOfWeek {
+        return DayOfWeek.valueOf(decoder.decodeString())
+    }
+}
+
+@Serializable
 @Entity(tableName = "crawl_tasks")
 @TypeConverters(Converters::class)
 data class CrawlTaskEntity(
@@ -26,6 +46,7 @@ data class CrawlTaskEntity(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
+@Serializable
 @Entity(tableName = "crawl_results")
 @TypeConverters(Converters::class)
 data class CrawlResultEntity(
@@ -39,10 +60,12 @@ data class CrawlResultEntity(
     val syncedAt: Long? = null
 )
 
+@Serializable
 enum class ResultStatus {
     SUCCESS, PARTIAL, ERROR
 }
 
+@Serializable
 data class UrlPatternsEntity(
     val includePatterns: List<String> = emptyList(),
     val excludePatterns: List<String> = emptyList(),
@@ -50,6 +73,7 @@ data class UrlPatternsEntity(
     val maxPages: Int = 1000
 )
 
+@Serializable
 data class ExtractionRuleEntity(
     val fieldName: String,
     val selectorType: SelectorType,
@@ -60,21 +84,32 @@ data class ExtractionRuleEntity(
     val postProcessors: List<PostProcessorEntity> = emptyList()
 )
 
+@Serializable
 enum class SelectorType {
     CSS, XPATH, REGEX
 }
 
+@Serializable
 enum class MultipleStrategy {
     FIRST, ALL_ARRAY, JOIN
 }
 
+@Serializable
 sealed interface PostProcessorEntity {
+    @Serializable
     data class Trim(val enabled: Boolean = true) : PostProcessorEntity
+
+    @Serializable
     data class RegexReplace(val pattern: String, val replacement: String) : PostProcessorEntity
+
+    @Serializable
     data class TypeConversion(val targetType: DataType) : PostProcessorEntity
+
+    @Serializable
     enum class DataType { STRING, INTEGER, LONG, DOUBLE, BOOLEAN, DATE }
 }
 
+@Serializable
 data class RequestConfigEntity(
     val method: HttpMethod = HttpMethod.GET,
     val headers: Map<String, String> = emptyMap(),
@@ -87,27 +122,33 @@ data class RequestConfigEntity(
     val userAgent: String? = null
 )
 
+@Serializable
 enum class HttpMethod {
     GET, POST, PUT, PATCH, DELETE
 }
 
+@Serializable
 enum class BodyType {
     NONE, FORM, JSON, MULTIPART
 }
 
+@Serializable
 data class ScheduleConfigEntity(
     val type: ScheduleType,
     val cronExpression: String? = null,
     val timeOfDay: LocalTime? = null,
+    @Serializable(with = DayOfWeekSerializer::class)
     val dayOfWeek: DayOfWeek? = null,
     val dayOfMonth: Int? = null,
     val enabled: Boolean = true
 )
 
+@Serializable
 enum class ScheduleType {
     ONCE, DAILY, WEEKLY, MONTHLY, CUSTOM
 }
 
+@Serializable
 data class JsRenderingConfigEntity(
     val enabled: Boolean = false,
     val waitCondition: WaitCondition = WaitCondition.NETWORK_IDLE,
@@ -117,10 +158,12 @@ data class JsRenderingConfigEntity(
     val blockResources: Set<String> = setOf("image", "stylesheet", "font", "media")
 )
 
+@Serializable
 enum class WaitCondition {
     NETWORK_IDLE, SELECTOR, SCRIPT, TIMEOUT
 }
 
+@Serializable
 data class SyncConfigEntity(
     val enabled: Boolean = false,
     val endpoint: String = "",
@@ -130,14 +173,17 @@ data class SyncConfigEntity(
     val syncOnComplete: Boolean = true
 )
 
+@Serializable
 enum class AuthType {
     BEARER, API_KEY, BASIC
 }
 
+@Serializable
 enum class PayloadFormat {
     JSON, FORM
 }
 
+@Serializable
 data class EncryptedCredentialsEntity(
     val username: String,
     val password: String

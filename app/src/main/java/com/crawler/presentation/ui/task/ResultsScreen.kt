@@ -51,7 +51,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.crawler.domain.model.CrawlResult
 import com.crawler.domain.model.ExportFormat
 import com.crawler.presentation.viewmodel.ResultsViewModel
@@ -77,8 +77,9 @@ fun ResultsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val resultsViewModel: ResultsViewModel = viewModel()
-    val taskViewModel = androidx.lifecycle.viewmodel.compose.viewModel<com.crawler.presentation.viewmodel.TaskViewModel>()
+    val resultsViewModel: ResultsViewModel = hiltViewModel()
+    val taskViewModel: com.crawler.presentation.viewmodel.TaskViewModel = hiltViewModel()
+    val tasks by taskViewModel.tasks.collectAsState()
 
     var searchQuery by remember { mutableStateOf("") }
     val selectedColumns = remember { mutableStateOf<Set<String>>(setOf()) }
@@ -86,7 +87,7 @@ fun ResultsScreen(
     var exportFormat by remember { mutableStateOf(ExportFormat.JSON) }
     var showColumnSelector by remember { mutableStateOf(false) }
 
-    val task = taskViewModel.tasks.value.firstOrNull { it.id == taskId }
+    val task = tasks.firstOrNull { it.id == taskId }
     var detailResult by remember { mutableStateOf<CrawlResult?>(null) }
 
     fun showDetailDialog(result: CrawlResult) {

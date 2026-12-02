@@ -39,6 +39,10 @@ class ResultRepository @Inject constructor(
         return resultDao.getByTaskIdPaged(taskId, limit, offset)
     }
 
+    suspend fun getUnsyncedByTaskId(taskId: String, limit: Int = 1000): List<CrawlResultEntity> {
+        return resultDao.getUnsyncedByTaskId(taskId, limit)
+    }
+
     suspend fun getCountByTaskId(taskId: String): Int {
         return resultDao.getCountByTaskId(taskId)
     }

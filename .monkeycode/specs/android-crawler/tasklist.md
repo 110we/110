@@ -215,13 +215,13 @@
   - 在无 JDK/Android SDK 环境下仅能进行静态代码审查；实际功能需在具备环境的机器上运行 `./gradlew assembleDebug` 并真机验证
 
 - [ ]* 13. 单元测试编写
-  - [x]* 13.1 ExtractionEngine 单元测试: CSS/XPath/Regex, 多值策略, 后处理器 (Coverage 90%) —— app/src/test/java/com/crawler/domain/engine/ExtractionEngineImplTest.kt 已编写；无法本地运行（无 JDK/SDK）
-  - [ ]* 13.2 CrawlEngine 单元测试: 并发控制, 限速, 重试, JS 回退 (Coverage 80%)
-  - [ ]* 13.3 Scheduler 单元测试: Cron 解析, WorkManager 入队/取消 (Coverage 85%)
-  - [ ]* 13.4 ExportService 单元测试: CSV RFC4180, JSON 流式, XLSX 类型, 大数据分片 (Coverage 85%)
-  - [ ]* 13.5 SyncService 单元测试: 认证拦截器, 退避重试 (Coverage 80%)
-  - [ ]* 13.6 CredentialsManager 单元测试: 加解密往返, 密钥轮换 (Coverage 95%)
-  - [x]* 13.7 导出敏感字段过滤测试: app/src/test/java/com/crawler/domain/model/ExportConfigTest.kt（resolveFields 大小写/包含交集/敏感匹配）
+  - [x]* 13.1 ExtractionEngine 单元测试: CSS/XPath/Regex, 多值策略, 后处理器 —— `ExtractionEngineImplTest.kt`（已接入 CI）
+  - [x]* 13.2 CrawlEngine & RateLimiter 单元测试: BFS 抓取、深度/页数限制、结果落库、限速 —— `CrawlEngineImplTest.kt`, `RateLimiterTest.kt`（已接入 CI）
+  - [x]* 13.3 Scheduler / Cron 单元测试: 5/6/7 段 Cron 与 `timeOfDay` 下次运行时间计算 —— `CronScheduleCalculatorTest.kt`（已接入 CI）
+  - [x]* 13.4 ExportService 单元测试: CSV RFC4180 + 防公式注入, JSON 流式, XLSX 生成, 敏感字段统计 —— `ExportServiceImplTest.kt`（已接入 CI）
+  - [x]* 13.5 SyncService 单元测试: Bearer/Basic/API Key 认证, JSON/FORM 载荷, 指数退避重试 —— `SyncServiceImplTest.kt`（已接入 CI）
+  - [x]* 13.6 TaskBackupService 单元测试: 任务 JSON 序列化往返、全量备份恢复 `taskId` 重映射 —— `TaskBackupServiceImplTest.kt`（已接入 CI）
+  - [x]* 13.7 导出敏感字段过滤测试: `ExportConfigTest.kt`（已接入 CI）
 
 - [ ]* 14. 集成测试编写
   - [ ]* 14.1 Room DAO 测试: 内存数据库 CRUD, 分页, 事务

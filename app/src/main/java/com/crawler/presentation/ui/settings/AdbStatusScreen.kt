@@ -36,7 +36,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.crawler.presentation.viewmodel.AdbViewModel
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -53,7 +53,7 @@ fun AdbStatusScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val adbViewModel: AdbViewModel = viewModel()
+    val adbViewModel: AdbViewModel = hiltViewModel()
     val state by adbViewModel.uiState.collectAsState()
     var testCommand by remember { mutableStateOf("id") }
 

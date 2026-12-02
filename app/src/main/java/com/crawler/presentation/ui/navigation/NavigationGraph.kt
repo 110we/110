@@ -1,18 +1,22 @@
 package com.crawler.presentation.ui.navigation
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
-import androidx.navigation.NavHost
 import androidx.navigation.NavType
 import androidx.navigation.compose.composable
-import androidx.navigation.compose.rememberNavController
-import com.crawler.presentation.ui.task.TaskListScreen
-import com.crawler.presentation.ui.task.TaskEditorScreen
-import com.crawler.presentation.ui.task.RuleBuilderScreen
-import com.crawler.presentation.ui.task.ResultsScreen
-import com.crawler.presentation.ui.settings.SettingsScreen
-import com.crawler.presentation.ui.settings.PermissionStatusScreen
+import androidx.navigation.navArgument
 import com.crawler.presentation.ui.settings.AdbStatusScreen
 import com.crawler.presentation.ui.settings.HistoryScreen
+import com.crawler.presentation.ui.settings.PermissionStatusScreen
+import com.crawler.presentation.ui.settings.SettingsScreen
+import com.crawler.presentation.ui.task.ResultsScreen
+import com.crawler.presentation.ui.task.RuleBuilderScreen
+import com.crawler.presentation.ui.task.TaskEditorScreen
+import com.crawler.presentation.ui.task.TaskListScreen
+import com.crawler.presentation.viewmodel.TaskViewModel
 
 object NavigationGraph {
     const val ROOT = "tasks"
@@ -26,7 +30,7 @@ object NavigationGraph {
 }
 
 fun NavGraphBuilder.buildGraph(
-    navController: androidx.navigation.NavController,
+    navController: NavController,
     onTaskClick: (String) -> Unit,
     onNewTask: () -> Unit,
     onEditTask: (String) -> Unit,
@@ -48,11 +52,12 @@ fun NavGraphBuilder.buildGraph(
     }
     composable(
         route = "${NavigationGraph.TASK_EDITOR}/{taskId}",
-        arguments = listOf(androidx.navigation.navArgument("taskId") { type = NavType.StringType })
+        arguments = listOf(navArgument("taskId") { type = NavType.StringType })
     ) { backStackEntry ->
-        val taskId = backStackEntry.arguments?.getString("taskId") ?: ""
+        val rawTaskId = backStackEntry.arguments?.getString("taskId") ?: ""
+        val taskId = if (rawTaskId.isBlank() || rawTaskId == "new") null else rawTaskId
         TaskEditorScreen(
-            taskId = if (taskId.isBlank()) null else taskId,
+            taskId = taskId,
             onSave = { _ ->
                 navController.popBackStack()
             },
@@ -61,7 +66,7 @@ fun NavGraphBuilder.buildGraph(
     }
     composable(
         route = "${NavigationGraph.RULE_BUILDER}/{taskId}",
-        arguments = listOf(androidx.navigation.navArgument("taskId") { type = NavType.StringType })
+        arguments = listOf(navArgument("taskId") { type = NavType.StringType })
     ) { backStackEntry ->
         val taskId = backStackEntry.arguments?.getString("taskId") ?: ""
         RuleBuilderScreen(
@@ -69,9 +74,18 @@ fun NavGraphBuilder.buildGraph(
             onBack = { navController.popBackStack() }
         )
     }
+    composable(NavigationGraph.RESULTS) {
+        val taskViewModel: TaskViewModel = hiltViewModel()
+        val tasks by taskViewModel.tasks.collectAsState()
+        val latestTaskId = tasks.firstOrNull()?.id ?: ""
+        ResultsScreen(
+            taskId = latestTaskId,
+            onBack = { navController.popBackStack() }
+        )
+    }
     composable(
         route = "${NavigationGraph.RESULTS}/{taskId}",
-        arguments = listOf(androidx.navigation.navArgument("taskId") { type = NavType.StringType })
+        arguments = listOf(navArgument("taskId") { type = NavType.StringType })
     ) { backStackEntry ->
         val taskId = backStackEntry.arguments?.getString("taskId") ?: ""
         ResultsScreen(

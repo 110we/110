@@ -34,8 +34,16 @@ class SettingsViewModel @Inject constructor(
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving
 
+    private var settingsDisposable: io.reactivex.rxjava3.disposables.Disposable? = null
+
     init {
         loadSettings()
+    }
+
+    override fun onCleared() {
+        settingsDisposable?.dispose()
+        settingsDisposable = null
+        super.onCleared()
     }
 
     fun saveSettings(newSettings: AppSettingsEntity) {
@@ -55,19 +63,18 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun loadSettings() {
-        viewModelScope.launch {
-            _isLoading.value = true
-            settingsRepository.getSettings()
-                .subscribe(
-                    { settings ->
-                        _settings.value = settings
-                        _isLoading.value = false
-                    },
-                    { error ->
-                        _isLoading.value = false
-                    }
-                )
-        }
+        _isLoading.value = true
+        settingsDisposable?.dispose()
+        settingsDisposable = settingsRepository.getSettings()
+            .subscribe(
+                { settings ->
+                    _settings.value = settings
+                    _isLoading.value = false
+                },
+                { _ ->
+                    _isLoading.value = false
+                }
+            )
     }
 
     suspend fun updateSetting(key: String, value: Any): Boolean {
