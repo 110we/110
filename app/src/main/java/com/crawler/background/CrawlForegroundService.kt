@@ -4,7 +4,6 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -13,6 +12,7 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
+import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import com.crawler.R
 import com.crawler.data.entity.toDomain
 import com.crawler.data.history.CrawlHistoryEntity
@@ -23,12 +23,18 @@ import com.crawler.domain.model.CrawlProgress
 import com.crawler.domain.model.CrawlStatus
 import com.crawler.domain.repository.HistoryRepository
 import com.crawler.presentation.MainActivity
-import kotlinx.coroutines.CoroutineScope
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import timber.log.Timber
 import javax.inject.Inject
 
+@AndroidEntryPoint
 class CrawlForegroundService : LifecycleService() {
 
     companion object {
@@ -37,7 +43,12 @@ class CrawlForegroundService : LifecycleService() {
         const val ACTION_STOP = "com.crawler.ACTION_STOP_CRAWL"
         const val EXTRA_TASK_ID = "task_id"
         const val ACTION_PROGRESS = "com.crawler.ACTION_CRAWL_PROGRESS"
+        const val ACTION_COMPLETED = "com.crawler.CRAWL_COMPLETED"
+        const val ACTION_ERROR = "com.crawler.CRAWL_ERROR"
+        const val ACTION_STOPPED = "com.crawler.CRAWL_STOPPED"
         const val EXTRA_PROGRESS = "progress"
+        const val EXTRA_ERROR = "error"
+        const val EXTRA_SUMMARY = "summary"
     }
 
     @Inject
@@ -52,6 +63,7 @@ class CrawlForegroundService : LifecycleService() {
     private var currentTaskId: String? = null
     private var currentTaskName: String? = null
     private var currentHistoryId: String? = null
+    private var lastProgress: CrawlProgress? = null
     private var crawlJob: Job? = null
     private var notificationManager: NotificationManager? = null
 
@@ -62,21 +74,31 @@ class CrawlForegroundService : LifecycleService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
         if (intent?.action == ACTION_STOP) {
             stopCrawl()
             return START_NOT_STICKY
         }
 
-        currentTaskId = intent?.getStringExtra(EXTRA_TASK_ID)
-        currentTaskId?.let { startCrawl(it) }
+        // 无论 Android 8-13 还是 14+，通过 startForegroundService 启动都必须立即进入前台，否则 5 秒内崩溃
+        promoteToForeground(buildInitialNotification())
 
-        // Android 14+ 需显式调用 startForeground 并指定类型
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val notification = buildInitialNotification()
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        val taskId = intent?.getStringExtra(EXTRA_TASK_ID)
+        if (taskId.isNullOrBlank()) {
+            stopSelf()
+            return START_NOT_STICKY
         }
+        currentTaskId = taskId
+        startCrawl(taskId)
+        return START_NOT_STICKY
+    }
 
-        return START_STICKY
+    private fun promoteToForeground(notification: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
     }
 
     private fun buildInitialNotification(): Notification {
@@ -109,78 +131,141 @@ class CrawlForegroundService : LifecycleService() {
     }
 
     private fun startCrawl(taskId: String) {
+        crawlJob?.cancel()
+        lastProgress = null
         showProgressNotification("正在启动...", 0, 0, 0, 0, CrawlStatus.RUNNING)
 
-        crawlJob = CoroutineScope(Dispatchers.IO).launch {
-            val task = taskRepository.getById(taskId)?.toDomain()
-            if (task == null) {
-                updateNotificationError("任务不存在")
-                stopSelf()
-                return@launch
-            }
-            currentTaskName = task.name
-
-            // 记录执行历史（开始）
-            currentHistoryId = historyRepository.recordStart(
-                taskId = task.id,
-                taskName = task.name,
-                triggerType = "MANUAL"
-            )
-
-            val summary = crawlEngine.execute(task) { progress ->
-                updateProgressNotification(progress)
-                // 广播进度给 UI
-                val intent = Intent(ACTION_PROGRESS).apply {
-                    putExtra(EXTRA_TASK_ID, taskId)
-                    putExtra(EXTRA_PROGRESS, progress)
+        crawlJob = lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val task = taskRepository.getById(taskId)?.toDomain()
+                if (task == null) {
+                    updateNotificationError("任务不存在")
+                    sendLocalBroadcast(
+                        Intent(ACTION_ERROR)
+                            .putExtra(EXTRA_TASK_ID, taskId)
+                            .putExtra(EXTRA_ERROR, "任务不存在")
+                    )
+                    stopSelf()
+                    return@launch
                 }
-                sendBroadcast(intent)
-            }
+                currentTaskName = task.name
 
-            // 记录执行历史（完成）
-            val finalStatus = when {
-                summary.status == CrawlStatus.COMPLETED -> CrawlHistoryEntity.STATUS_COMPLETED
-                summary.status == CrawlStatus.FAILED -> CrawlHistoryEntity.STATUS_FAILED
-                else -> CrawlHistoryEntity.STATUS_STOPPED
-            }
-            currentHistoryId?.let { historyId ->
-                historyRepository.recordCompletion(
-                    historyId = historyId,
-                    status = finalStatus,
-                    pagesCrawled = summary.totalPages,
-                    itemsExtracted = summary.totalItems,
-                    errors = summary.totalErrors
+                // 记录执行历史（开始）
+                currentHistoryId = historyRepository.recordStart(
+                    taskId = task.id,
+                    taskName = task.name,
+                    triggerType = "MANUAL"
                 )
+
+                val summary = crawlEngine.execute(task) { progress ->
+                    lastProgress = progress
+                    updateProgressNotification(progress)
+                    sendLocalBroadcast(
+                        Intent(ACTION_PROGRESS)
+                            .putExtra(EXTRA_TASK_ID, taskId)
+                            .putExtra(EXTRA_PROGRESS, progress)
+                    )
+                }
+
+                // 记录执行历史（完成）
+                val finalStatus = when (summary.status) {
+                    CrawlStatus.COMPLETED -> CrawlHistoryEntity.STATUS_COMPLETED
+                    CrawlStatus.FAILED -> CrawlHistoryEntity.STATUS_FAILED
+                    else -> CrawlHistoryEntity.STATUS_STOPPED
+                }
+                currentHistoryId?.let { historyId ->
+                    historyRepository.recordCompletion(
+                        historyId = historyId,
+                        status = finalStatus,
+                        pagesCrawled = summary.totalPages,
+                        itemsExtracted = summary.totalItems,
+                        errors = summary.totalErrors
+                    )
+                    currentHistoryId = null
+                }
+
+                val finalMessage = "爬取完成: ${summary.totalPages} 页面, ${summary.totalItems} 条目, ${summary.totalErrors} 错误"
+                showProgressNotification(finalMessage, summary.totalPages, summary.totalItems, summary.totalErrors, 0, summary.status)
+
+                if (summary.status == CrawlStatus.FAILED) {
+                    sendLocalBroadcast(
+                        Intent(ACTION_ERROR)
+                            .putExtra(EXTRA_TASK_ID, taskId)
+                            .putExtra(EXTRA_ERROR, finalMessage)
+                    )
+                } else {
+                    sendLocalBroadcast(
+                        Intent(ACTION_COMPLETED)
+                            .putExtra(EXTRA_TASK_ID, taskId)
+                            .putExtra(EXTRA_SUMMARY, finalMessage)
+                    )
+                }
+                stopSelf()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "Crawl failed for task $taskId")
+                val errMsg = e.message ?: "爬取异常"
+                val snapshot = lastProgress
+                withContext(NonCancellable) {
+                    currentHistoryId?.let { historyId ->
+                        historyRepository.recordCompletion(
+                            historyId = historyId,
+                            status = CrawlHistoryEntity.STATUS_FAILED,
+                            pagesCrawled = snapshot?.pagesCrawled ?: 0,
+                            itemsExtracted = snapshot?.itemsExtracted ?: 0L,
+                            errors = (snapshot?.errors ?: 0) + 1
+                        )
+                        currentHistoryId = null
+                    }
+                }
+                updateNotificationError(errMsg)
+                sendLocalBroadcast(
+                    Intent(ACTION_ERROR)
+                        .putExtra(EXTRA_TASK_ID, taskId)
+                        .putExtra(EXTRA_ERROR, errMsg)
+                )
+                stopSelf()
             }
-
-            // 爬取完成
-            val finalMessage = "爬取完成: ${summary.totalPages} 页面, ${summary.totalItems} 条目, ${summary.totalErrors} 错误"
-            showProgressNotification(finalMessage, summary.totalPages, summary.totalItems, summary.totalErrors, 0, summary.status)
-
-            // 发送完成广播
-            sendBroadcast(Intent("com.crawler.CRAWL_COMPLETED").putExtra(EXTRA_TASK_ID, taskId))
-
-            stopSelf()
         }
     }
 
     private fun stopCrawl() {
+        val taskId = currentTaskId
+        val historyId = currentHistoryId
+        val snapshot = lastProgress
+        currentHistoryId = null
         crawlJob?.cancel()
         crawlJob = null
-        // 记录停止状态
-        currentHistoryId?.let { historyId ->
-            CoroutineScope(Dispatchers.IO).launch {
-                historyRepository.recordCompletion(
-                    historyId = historyId,
-                    status = CrawlHistoryEntity.STATUS_STOPPED,
-                    pagesCrawled = 0,
-                    itemsExtracted = 0,
-                    errors = 0
-                )
+
+        if (historyId != null) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                withContext(NonCancellable) {
+                    historyRepository.recordCompletion(
+                        historyId = historyId,
+                        status = CrawlHistoryEntity.STATUS_STOPPED,
+                        pagesCrawled = snapshot?.pagesCrawled ?: 0,
+                        itemsExtracted = snapshot?.itemsExtracted ?: 0L,
+                        errors = snapshot?.errors ?: 0
+                    )
+                }
             }
         }
-        showProgressNotification("已停止", 0, 0, 0, 0, CrawlStatus.STOPPED)
+
+        sendLocalBroadcast(Intent(ACTION_STOPPED).putExtra(EXTRA_TASK_ID, taskId ?: ""))
+        showProgressNotification(
+            "已停止",
+            snapshot?.pagesCrawled ?: 0,
+            snapshot?.itemsExtracted ?: 0L,
+            snapshot?.errors ?: 0,
+            snapshot?.elapsedMs ?: 0L,
+            CrawlStatus.STOPPED
+        )
         stopSelf()
+    }
+
+    private fun sendLocalBroadcast(intent: Intent) {
+        LocalBroadcastManager.getInstance(this).sendBroadcast(intent)
     }
 
     private fun createNotificationChannel() {
@@ -238,7 +323,7 @@ class CrawlForegroundService : LifecycleService() {
 
         if (status != CrawlStatus.RUNNING) {
             lifecycleScope.launch {
-                kotlinx.coroutines.delay(5000)
+                delay(5000)
                 notificationManager?.cancel(NOTIFICATION_ID)
             }
         }

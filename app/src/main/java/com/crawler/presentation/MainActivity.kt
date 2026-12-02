@@ -38,44 +38,51 @@ class MainActivity : ComponentActivity() {
     private val settingsViewModel: SettingsViewModel by viewModels()
     private val permissionViewModel: PermissionViewModel by viewModels()
 
-    private val progressChannel = Channel<com.crawler.domain.model.CrawlProgress>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+    private val crawlBroadcastReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
+            when (intent?.action) {
+                com.crawler.background.CrawlForegroundService.ACTION_PROGRESS -> {
+                    val progress = androidx.core.content.IntentCompat.getParcelableExtra(
+                        intent,
+                        com.crawler.background.CrawlForegroundService.EXTRA_PROGRESS,
+                        com.crawler.domain.model.CrawlProgress::class.java
+                    )
+                    progress?.let { crawlViewModel.updateProgress(it) }
+                }
+                com.crawler.background.CrawlForegroundService.ACTION_COMPLETED -> {
+                    val summary = intent.getStringExtra(com.crawler.background.CrawlForegroundService.EXTRA_SUMMARY) ?: ""
+                    crawlViewModel.onCrawlCompleted(summary)
+                    taskViewModel.loadTasks()
+                }
+                com.crawler.background.CrawlForegroundService.ACTION_ERROR -> {
+                    val error = intent.getStringExtra(com.crawler.background.CrawlForegroundService.EXTRA_ERROR) ?: "爬取失败"
+                    crawlViewModel.onCrawlError(error)
+                    taskViewModel.loadTasks()
+                }
+                com.crawler.background.CrawlForegroundService.ACTION_STOPPED -> {
+                    crawlViewModel.onCrawlStopped()
+                    taskViewModel.loadTasks()
+                }
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 在 onCreate 注册并在 onDestroy 反注册，避免在 Compose 重组期间重复注册导致泄漏
+        val filter = android.content.IntentFilter().apply {
+            addAction(com.crawler.background.CrawlForegroundService.ACTION_PROGRESS)
+            addAction(com.crawler.background.CrawlForegroundService.ACTION_COMPLETED)
+            addAction(com.crawler.background.CrawlForegroundService.ACTION_ERROR)
+            addAction(com.crawler.background.CrawlForegroundService.ACTION_STOPPED)
+        }
+        androidx.localbroadcastmanager.content.LocalBroadcastManager.getInstance(this)
+            .registerReceiver(crawlBroadcastReceiver, filter)
+
         enableEdgeToEdge()
         setContent {
             CrawlerTheme {
                 val navController = rememberNavController()
-
-                // 监听爬取进度广播
-                lifecycleScope.launch {
-                    for (progress in progressChannel) {
-                        crawlViewModel.updateProgress(progress)
-                    }
-                }
-
-                // 注册广播接收器
-                val progressReceiver = object : android.content.BroadcastReceiver() {
-                    override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
-                        val progress = intent?.getParcelableExtra<com.crawler.domain.model.CrawlProgress>(
-                            com.crawler.background.CrawlForegroundService.EXTRA_PROGRESS
-                        )
-                        progress?.let { progressChannel.trySend(it) }
-                    }
-                }
-                androidx.localbroadcastmanager.content.LocalBroadcastManager.getInstance(this)
-                    .registerReceiver(progressReceiver, android.content.IntentFilter(com.crawler.background.CrawlForegroundService.ACTION_PROGRESS))
-
-                // 爬取完成广播
-                val completeReceiver = object : android.content.BroadcastReceiver() {
-                    override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
-                        val taskId = intent?.getStringExtra(com.crawler.background.CrawlForegroundService.EXTRA_TASK_ID) ?: ""
-                        crawlViewModel.onCrawlCompleted("")
-                        taskViewModel.loadTasks()
-                    }
-                }
-                androidx.localbroadcastmanager.content.LocalBroadcastManager.getInstance(this)
-                    .registerReceiver(completeReceiver, android.content.IntentFilter("com.crawler.CRAWL_COMPLETED"))
 
                 NavHost(navController, startDestination = NavigationGraph.ROOT) {
                     buildGraph(
@@ -139,6 +146,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        androidx.localbroadcastmanager.content.LocalBroadcastManager.getInstance(this)
+            .unregisterReceiver(crawlBroadcastReceiver)
+        super.onDestroy()
     }
 
     private fun enableEdgeToEdge() {

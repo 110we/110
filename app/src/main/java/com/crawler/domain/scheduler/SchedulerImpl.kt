@@ -1,23 +1,23 @@
 package com.crawler.domain.scheduler
 
 import android.content.Context
-import androidx.work.*
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequest
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequest
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.workDataOf
 import com.crawler.background.CrawlWorker
-import com.crawler.domain.model.*
-import com.cronutils.model.CronType
-import com.cronutils.model.definition.CronDefinitionBuilder
-import com.cronutils.model.time.ExecutionTime
-import com.cronutils.parser.CronParser
-import kotlin.time.Duration.Companion.seconds
-import kotlinx.datetime.Clock
-import kotlinx.datetime.DateTimeUnit
+import com.crawler.domain.model.CrawlTask
+import com.crawler.domain.model.ScheduleConfig
+import com.crawler.domain.model.ScheduleInfo
+import com.crawler.domain.model.ScheduleType
+import com.crawler.domain.model.Scheduler
 import kotlinx.datetime.Instant
-import kotlinx.datetime.LocalDateTime
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.plus
-import kotlinx.datetime.toInstant
-import kotlinx.datetime.toLocalDateTime
-import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -31,32 +31,38 @@ class SchedulerImpl @Inject constructor(
 
     override suspend fun schedule(task: CrawlTask): Result<ScheduleInfo> {
         val scheduleConfig = task.scheduleConfig ?: return Result.failure(Exception("No schedule config"))
+        if (!scheduleConfig.enabled) {
+            cancel(task.id)
+            return Result.success(ScheduleInfo(null, uniqueWorkName(task.id)))
+        }
 
+        val workName = uniqueWorkName(task.id)
         val workRequest = when (scheduleConfig.type) {
             ScheduleType.ONCE -> buildOneTimeWork(task, scheduleConfig)
-            ScheduleType.DAILY -> buildPeriodicWork(task, scheduleConfig, 24, TimeUnit.HOURS)
-            ScheduleType.WEEKLY -> buildPeriodicWork(task, scheduleConfig, 7, TimeUnit.DAYS)
-            ScheduleType.MONTHLY -> buildPeriodicWork(task, scheduleConfig, 30, TimeUnit.DAYS)
+            ScheduleType.DAILY -> buildPeriodicWork(task, 24, TimeUnit.HOURS)
+            ScheduleType.WEEKLY -> buildPeriodicWork(task, 7, TimeUnit.DAYS)
+            ScheduleType.MONTHLY -> buildPeriodicWork(task, 30, TimeUnit.DAYS)
             ScheduleType.CUSTOM -> buildCronWork(task, scheduleConfig)
         }
 
-        val workId = workRequest.id.toString()
-        try {
+        return try {
+            // 使用稳定的 task 维度唯一名，确保 cancel(taskId) 与 reschedule(task) 能准确替换/取消
             when (workRequest) {
                 is OneTimeWorkRequest ->
-                    workManager.enqueueUniqueWork(workId, ExistingWorkPolicy.REPLACE, workRequest)
+                    workManager.enqueueUniqueWork(workName, ExistingWorkPolicy.REPLACE, workRequest)
                 is PeriodicWorkRequest ->
-                    workManager.enqueueUniquePeriodicWork(workId, ExistingPeriodicWorkPolicy.REPLACE, workRequest)
+                    workManager.enqueueUniquePeriodicWork(workName, ExistingPeriodicWorkPolicy.UPDATE, workRequest)
                 else -> throw IllegalArgumentException("Unknown work request type")
             }
-            val nextRun = calculateNextRun(scheduleConfig)
-            return Result.success(ScheduleInfo(nextRun, workId))
+            val nextRun = CronScheduleCalculator.nextRun(scheduleConfig)
+            Result.success(ScheduleInfo(nextRun, workName))
         } catch (e: Exception) {
-            return Result.failure(e)
+            Result.failure(e)
         }
     }
 
     override fun cancel(taskId: String) {
+        workManager.cancelUniqueWork(uniqueWorkName(taskId))
         workManager.cancelUniqueWork(taskId)
     }
 
@@ -70,17 +76,16 @@ class SchedulerImpl @Inject constructor(
     }
 
     private fun buildOneTimeWork(task: CrawlTask, config: ScheduleConfig): OneTimeWorkRequest {
-        val delay = calculateInitialDelay(config)
+        val delay = CronScheduleCalculator.initialDelayMs(config)
         return OneTimeWorkRequestBuilder<CrawlWorker>()
             .setInputData(workDataOf("task_id" to task.id))
-            .setInitialDelay(delay.toLong(), TimeUnit.MILLISECONDS)
+            .setInitialDelay(delay, TimeUnit.MILLISECONDS)
             .setConstraints(buildConstraints())
             .build()
     }
 
     private fun buildPeriodicWork(
         task: CrawlTask,
-        config: ScheduleConfig,
         interval: Long,
         unit: TimeUnit
     ): PeriodicWorkRequest {
@@ -91,12 +96,11 @@ class SchedulerImpl @Inject constructor(
     }
 
     private fun buildCronWork(task: CrawlTask, config: ScheduleConfig): OneTimeWorkRequest {
-        // For cron, we schedule a one-time work that reschedules itself
-        // Or use a more sophisticated cron library
-        val delay = calculateInitialDelay(config)
+        // Cron 通过一次性任务触发，并在 CrawlWorker 执行结束后按下次时间自动重调度
+        val delay = CronScheduleCalculator.initialDelayMs(config)
         return OneTimeWorkRequestBuilder<CrawlWorker>()
             .setInputData(workDataOf("task_id" to task.id, "cron" to (config.cronExpression ?: "")))
-            .setInitialDelay(delay.toLong(), TimeUnit.MILLISECONDS)
+            .setInitialDelay(delay, TimeUnit.MILLISECONDS)
             .setConstraints(buildConstraints())
             .build()
     }
@@ -109,63 +113,7 @@ class SchedulerImpl @Inject constructor(
             .build()
     }
 
-    private fun calculateInitialDelay(config: ScheduleConfig): Long {
-        val now = Clock.System.now()
-        val target = when {
-            config.timeOfDay != null -> {
-                val today = now.toLocalDateTime(TimeZone.currentSystemDefault())
-                val targetToday = LocalDateTime(today.date, config.timeOfDay!!)
-                if (targetToday > today) {
-                    targetToday.toInstant(TimeZone.currentSystemDefault())
-                } else {
-                    LocalDateTime(today.date.plus(1, DateTimeUnit.DAY), config.timeOfDay!!)
-                        .toInstant(TimeZone.currentSystemDefault())
-                }
-            }
-            config.cronExpression != null -> {
-                // Parse cron and find next execution
-                try {
-                    val cron = CronParser(
-                        CronDefinitionBuilder.instanceDefinitionFor(CronType.QUARTZ)
-                    ).parse(config.cronExpression!!)
-                    val next = ExecutionTime.forCron(cron).nextExecution(ZonedDateTime.now()).orElse(null)
-                    if (next != null) Instant.fromEpochMilliseconds(next.toInstant().toEpochMilli())
-                    else now.plus(60.seconds)
-                } catch (e: Exception) {
-                    now.plus(60.seconds)
-                }
-            }
-            else -> now.plus(60.seconds)
-        }
-        return (target.toEpochMilliseconds() - now.toEpochMilliseconds()).coerceAtLeast(0)
-    }
-
-    private fun calculateNextRun(config: ScheduleConfig): Instant? {
-        return try {
-            val now = Clock.System.now()
-            when {
-                config.timeOfDay != null -> {
-                    val today = now.toLocalDateTime(TimeZone.currentSystemDefault())
-                    val targetToday = LocalDateTime(today.date, config.timeOfDay!!)
-                    if (targetToday > today) {
-                        targetToday.toInstant(TimeZone.currentSystemDefault())
-                    } else {
-                        LocalDateTime(today.date.plus(1, DateTimeUnit.DAY), config.timeOfDay!!)
-                            .toInstant(TimeZone.currentSystemDefault())
-                    }
-                }
-                config.cronExpression != null -> {
-                    val cron = CronParser(
-                        CronDefinitionBuilder.instanceDefinitionFor(CronType.QUARTZ)
-                    ).parse(config.cronExpression!!)
-                    val next = ExecutionTime.forCron(cron).nextExecution(ZonedDateTime.now()).orElse(null)
-                    if (next != null) Instant.fromEpochMilliseconds(next.toInstant().toEpochMilli())
-                    else now.plus(3600.seconds)
-                }
-                else -> now.plus(3600.seconds)
-            }
-        } catch (e: Exception) {
-            null
-        }
+    companion object {
+        fun uniqueWorkName(taskId: String): String = "crawl_task_$taskId"
     }
 }

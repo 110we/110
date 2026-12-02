@@ -11,10 +11,13 @@ import com.crawler.data.repository.TaskRepository
 import com.crawler.domain.model.CrawlEngine
 import com.crawler.domain.model.CrawlProgress
 import com.crawler.domain.model.CrawlStatus
+import com.crawler.domain.model.Scheduler
 import com.crawler.domain.repository.AdbRepository
 import com.crawler.domain.repository.HistoryRepository
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.CancellationException
+import timber.log.Timber
 
 @HiltWorker
 class CrawlWorker @AssistedInject constructor(
@@ -24,7 +27,8 @@ class CrawlWorker @AssistedInject constructor(
     private val resultRepository: ResultRepository,
     private val crawlEngine: CrawlEngine,
     private val adbRepository: AdbRepository,
-    private val historyRepository: HistoryRepository
+    private val historyRepository: HistoryRepository,
+    private val scheduler: Scheduler
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
@@ -44,21 +48,37 @@ class CrawlWorker @AssistedInject constructor(
             triggerType = if (cronExpression.isNotBlank()) "SCHEDULED" else "MANUAL"
         )
 
-        // 静默执行，无通知
-        val summary = crawlEngine.execute(task) { progress ->
-            // 可选：上报进度到 WorkManager
-            setProgressAsync(workDataOf(
-                "pages" to progress.pagesCrawled,
-                "items" to progress.itemsExtracted,
-                "errors" to progress.errors,
-                "adb_ready" to adbReady
-            ))
+        val summary = try {
+            crawlEngine.execute(task) { progress ->
+                // 上报进度到 WorkManager
+                setProgressAsync(workDataOf(
+                    "pages" to progress.pagesCrawled,
+                    "items" to progress.itemsExtracted,
+                    "errors" to progress.errors,
+                    "adb_ready" to adbReady
+                ))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.e(e, "CrawlWorker failed for task ${task.id}")
+            historyRepository.recordCompletion(
+                historyId = historyId,
+                status = CrawlHistoryEntity.STATUS_FAILED,
+                pagesCrawled = 0,
+                itemsExtracted = 0,
+                errors = 1
+            )
+            if (cronExpression.isNotBlank()) {
+                rescheduleCron(task)
+            }
+            return Result.retry()
         }
 
         // 记录执行历史（完成）
-        val finalStatus = when {
-            summary.status == CrawlStatus.COMPLETED -> CrawlHistoryEntity.STATUS_COMPLETED
-            summary.status == CrawlStatus.FAILED -> CrawlHistoryEntity.STATUS_FAILED
+        val finalStatus = when (summary.status) {
+            CrawlStatus.COMPLETED -> CrawlHistoryEntity.STATUS_COMPLETED
+            CrawlStatus.FAILED -> CrawlHistoryEntity.STATUS_FAILED
             else -> CrawlHistoryEntity.STATUS_STOPPED
         }
         historyRepository.recordCompletion(
@@ -69,12 +89,9 @@ class CrawlWorker @AssistedInject constructor(
             errors = summary.totalErrors
         )
 
-        // 保存结果摘要
-        // 实际项目中会在 CrawlEngine 内部逐条保存
-
-        // 如果是 cron 任务，重新调度
+        // 如果是 cron 任务且仍启用，按表达式自动调度下一次执行
         if (cronExpression.isNotBlank()) {
-            rescheduleCron(task, cronExpression)
+            rescheduleCron(task)
         }
 
         return if (summary.status == CrawlStatus.COMPLETED) {
@@ -84,9 +101,12 @@ class CrawlWorker @AssistedInject constructor(
         }
     }
 
-    private fun rescheduleCron(task: com.crawler.domain.model.CrawlTask, cron: String) {
-        // 这里简化处理，实际需要用 WorkManager 的周期性工作或手动重新计算下次执行时间
-        // 暂不实现完整的 cron 重调度
+    private suspend fun rescheduleCron(task: com.crawler.domain.model.CrawlTask) {
+        val schedule = task.scheduleConfig ?: return
+        if (!schedule.enabled || schedule.cronExpression.isNullOrBlank()) return
+        scheduler.schedule(task).onFailure { err ->
+            Timber.w(err, "Failed to reschedule cron task ${task.id}")
+        }
     }
 }
 
