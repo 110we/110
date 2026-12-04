@@ -6,8 +6,8 @@ Android 爬虫应用，支持自定义提取规则（CSS / XPath / Regex）、BF
 
 最新构建产物可在 GitHub Actions 的 **Build APK** 运行记录（Artifacts）或 Releases 页面获取：
 
-- Releases：[https://github.com/110we/110/releases](https://github.com/110we/110/releases)
-- Actions Artifacts：[https://github.com/110we/110/actions/workflows/build-apk.yml](https://github.com/110we/110/actions/workflows/build-apk.yml)
+- Releases：[https://github.com/110we/CrawlerApp/releases](https://github.com/110we/CrawlerApp/releases)
+- Actions Artifacts：[https://github.com/110we/CrawlerApp/actions/workflows/build-apk.yml](https://github.com/110we/CrawlerApp/actions/workflows/build-apk.yml)
 
 ## 目录结构
 
