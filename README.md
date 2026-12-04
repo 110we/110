@@ -58,3 +58,19 @@ Debug APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。
 - WorkManager + cron-utils 定时调度
 - jsoup HTML 解析 + ICU4J 编码检测 + Apache POI Excel 导出
 - Shizuku / Root ADB 能力封装 + Android Keystore AES-256-GCM 加密备份
+
+## 使用方法
+
+### 安装
+- 从 Releases 或 GitHub Actions「Build APK」产物下载 APK（Android 8.0 / minSdk 26 起）
+- 或自行编译：
+```bash
+./gradlew assembleDebug
+# 产物：app/build/outputs/apk/debug/
+```
+
+### 基本流程
+1. 新建采集任务，填写起始网址
+2. 配置提取规则（CSS / XPath / 正则）
+3. 按需开启 JS 渲染、BFS 深度与定时调度
+4. 运行后在结果页导出 CSV / JSON / Excel
